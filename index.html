@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Adopt your Cube</title>
+
+  <!-- Safari에서 'three' 모듈 이름을 URL로 매핑 -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+    }
+  }
+  </script>
+
+  <style>
+    html, body { height: 100%; margin: 0; }
+    canvas { display: block; }
+
+    /* ----- mode toggle (independent) ----- */
+    #modeToggle {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 10000;
+
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toggleText {
+      color: rgba(255,255,255,0.9);
+      font: 12px/1 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif;
+      white-space: nowrap;
+      text-shadow: 0 1px 8px rgba(0,0,0,0.35);
+    }
+
+    #toggleBtn {
+      width: 40px;
+      height: 20px;
+      padding: 0;
+      border: 1px solid #000;
+      border-radius: 999px;
+      background: #fff;
+      cursor: pointer;
+      position: relative;
+    }
+
+    #toggleBtn .knob {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: #000;
+      transition: transform 180ms ease;
+    }
+
+    /* 3D mode일 때 knob를 오른쪽으로 */
+    #toggleBtn[data-mode="3d"] .knob {
+      transform: translateX(20px);
+    }
+
+    /* ----- UI panel ----- */
+    #ui {
+      position: fixed;
+      top: 120px;
+      left: 12px;
+      z-index: 9999;
+
+      width: 260px;
+      display: grid;
+      gap: 10px;
+
+      padding: 12px;
+      border-radius: 12px;
+
+      background: rgba(0, 0, 0, 0.60);
+      color: #fff;
+      font: 14px/1.35 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif;
+      backdrop-filter: blur(6px);
+    }
+
+    .row { display: grid; gap: 6px; }
+
+    .label {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      opacity: 0.95;
+    }
+
+    .label .tag {
+      font-weight: 600;
+      letter-spacing: 0.2px;
+    }
+
+    /* 컬러 슬라이더 (track는 JS가 --track로 채움) */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 16px;
+      border-radius: 6px;
+      outline: none;
+      background: var(--track, rgba(255,255,255,0.18));
+      border: 1px solid rgba(255,255,255,0.14);
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 22px;
+      border-radius: 6px;
+      background: #fff;
+      border: 1px solid rgba(0,0,0,0.35);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+      cursor: pointer;
+      margin-top: -3px; /* track 가운데로 */
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 22px;
+      border-radius: 6px;
+      background: #fff;
+      border: 1px solid rgba(0,0,0,0.35);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+      cursor: pointer;
+    }
+
+    /* 색상 미리보기 */
+    #preview {
+      height: 24px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.22);
+      background: rgb(68,170,136);
+    }
+
+    /* 현재 값 표시 */
+    #readout {
+      display: grid;
+      gap: 4px;
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.06);
+    }
+    #readout code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size: 12px;
+      opacity: 0.95;
+    }
+
+    /* 팔레트 */
+    #palette {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+    }
+    .swatch {
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.22);
+      background: rgba(255,255,255,0.06);
+      cursor: pointer;
+      position: relative;
+    }
+    .swatch::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 8px;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,0.20);
+      pointer-events: none;
+    }
+    .hint { font-size: 12px; opacity: 0.8; }
+    /* ----- compact gloss slider (3D only) ----- */
+    #glossWrap {
+      position: fixed;
+      top: 40px;   /* 토글(12px) 아래로 살짝 */
+      left: 12px;
+      z-index: 10000;
+
+      display: grid;
+      gap: 6px;
+
+      width: 120px; /* 토글처럼 작게 */
+    }
+
+    #glossValue {
+      color: rgba(255,255,255,0.85);
+      font: 12px/1 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif;
+      white-space: nowrap;
+    }
+
+    /* 흰 선(트랙) */
+    #gloss {
+      -webkit-appearance: none;
+      appearance: none;
+
+      width: 120px;
+      height: 20px;       /* 24px 이하 느낌 */
+      background: transparent;
+    }
+
+    /* WebKit (Safari/Chrome) 트랙 */
+    #gloss::-webkit-slider-runnable-track {
+      height: 2px;
+      background: rgba(255,255,255,0.95);
+      border-radius: 999px;
+    }
+
+    /* WebKit 손잡이: 흰 공 */
+    #gloss::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      background: rgba(255,255,255,1);
+      border: 1px solid rgba(0,0,0,0.35);
+      margin-top: -5px; /* 2px 트랙 중앙 정렬 */
+      cursor: pointer;
+    }
+
+    /* Firefox 트랙 */
+    #gloss::-moz-range-track {
+      height: 2px;
+      background: rgba(255,255,255,0.95);
+      border-radius: 999px;
+    }
+
+    /* Firefox 손잡이 */
+    #gloss::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      background: rgba(255,255,255,1);
+      border: 1px solid rgba(0,0,0,0.35);
+      cursor: pointer;
+    }
+
+    /* 3D 모드가 아닐 때 숨김 */
+    #glossWrap[data-enabled="0"] {
+      display: none;
+    }
+
+  </style>
+</head>
+
+<body>
+  <!-- 독립 토글 -->
+  <div id="modeToggle">
+    <span class="toggleText">3D Toggle</span>
+    <button id="toggleBtn" type="button" aria-label="Toggle render mode">
+      <span class="knob"></span>
+    </button>
+  </div>
+  <!-- 광택 슬라이더 UI -->
+   <div id="glossWrap" aria-label="3D gloss control">
+    <div id="glossValue">Gloss 50%</div>
+    <input id="gloss" type="range" min="1" max="100" value="50" />
+  </div>
+  <!-- 컬러 UI -->
+  <div id="ui">
+    <div class="row">
+      <div class="label"><span class="tag">R</span><span id="rVal">68</span></div>
+      <input id="r" type="range" min="0" max="255" value="68" />
+    </div>
+
+    <div class="row">
+      <div class="label"><span class="tag">G</span><span id="gVal">170</span></div>
+      <input id="g" type="range" min="0" max="255" value="170" />
+    </div>
+
+    <div class="row">
+      <div class="label"><span class="tag">B</span><span id="bVal">136</span></div>
+      <input id="b" type="range" min="0" max="255" value="136" />
+    </div>
+
+    <div id="preview" title="현재 색상 미리보기"></div>
+
+    <div id="readout">
+      <div class="hint">Selected Color</div>
+      <code id="rgbText">RGB(68, 170, 136)</code>
+      <code id="hexText">#44AA88</code>
+    </div>
+
+    <div class="row" style="gap:8px">
+      <div class="hint">팔레트</div>
+      <div id="palette" aria-label="color palette presets"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js";
+
+    // ---------- helpers ----------
+    const clamp255 = (n) => Math.min(255, Math.max(0, Number(n) || 0));
+    const toHex2 = (v) => clamp255(v).toString(16).toUpperCase().padStart(2, "0");
+    const rgbToHex = (r, g, b) => `#${toHex2(r)}${toHex2(g)}${toHex2(b)}`;
+
+    function parseHexToRGB(hex) {
+      const m = /^#?([0-9a-fA-F]{6})$/.exec(hex);
+      if (!m) return null;
+      const v = m[1];
+      return {
+        r: parseInt(v.slice(0, 2), 16),
+        g: parseInt(v.slice(2, 4), 16),
+        b: parseInt(v.slice(4, 6), 16),
+      };
+    }
+
+    // ---------- UI elements ----------
+    const toggleBtn = document.getElementById("toggleBtn");
+
+    const rEl = document.getElementById("r");
+    const gEl = document.getElementById("g");
+    const bEl = document.getElementById("b");
+
+    const rValEl = document.getElementById("rVal");
+    const gValEl = document.getElementById("gVal");
+    const bValEl = document.getElementById("bVal");
+
+    const previewEl = document.getElementById("preview");
+    const rgbTextEl = document.getElementById("rgbText");
+    const hexTextEl = document.getElementById("hexText");
+
+    const paletteEl = document.getElementById("palette");
+
+    const glossWrap = document.getElementById("glossWrap");
+    const glossEl = document.getElementById("gloss");
+    const glossValueEl = document.getElementById("glossValue");
+
+
+    // ---------- Three.js setup ----------
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x111111);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(2.5, 1.5, 3.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.toneMappingExposure = 1;
+    document.body.appendChild(renderer.domElement);
+
+    // lights (3D 모드에서만 켬)
+    const ambient = new THREE.AmbientLight(0xffffff, 1.0);
+    scene.add(ambient);
+
+    const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+    dir.position.set(3, 4, 2);
+    scene.add(dir);
+
+    // environment map (3D 모드에서만 켬)
+    const envTex = new THREE.CubeTextureLoader()
+      .setPath("https://threejs.org/examples/textures/cube/Bridge2/")
+      .load(["posx.jpg","negx.jpg","posy.jpg","negy.jpg","posz.jpg","negz.jpg"]);
+
+    // materials (두 모드용)
+    const standardMat = new THREE.MeshStandardMaterial({
+      color: 0x44aa88,
+      metalness: 0.1,
+      roughness: 0.3
+    });
+
+    const basicMat = new THREE.MeshBasicMaterial({
+      color: 0x44aa88
+    });
+
+    // cube
+    const cube = new THREE.Mesh(
+      new THREE.BoxGeometry(1.2, 1.2, 1.2),
+      standardMat
+    );
+    scene.add(cube);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    // ---------- mode toggle ----------
+    let mode = "3d"; // "3d" | "flat"
+
+    function applyGlossFromUI() {
+      const p = Math.min(100, Math.max(1, Number(glossEl.value) || 1)); // 1~100
+      glossValueEl.textContent = `Gloss ${p}%`;
+
+      const t = p / 100;
+
+      // Gloss ↑ → 더 반짝
+      standardMat.roughness = Math.max(0.02, 1 - t * 0.95);
+      standardMat.metalness = Math.min(1.0, t * 0.9);
+    }
+
+    function applyMode() {
+      const is3D = mode === "3d";
+      toggleBtn.dataset.mode = mode;
+
+      cube.material = is3D ? standardMat : basicMat;
+
+      ambient.intensity = is3D ? 1.0 : 0.0;
+      dir.intensity = is3D ? 1.2 : 0.0;
+      scene.environment = is3D ? envTex : null;
+
+      glossWrap.dataset.enabled = is3D ? "1" : "0" ;
+      if(is3D)applyGlossFromUI();
+    }
+
+    toggleBtn.addEventListener("click", () => {
+      mode = (mode === "3d") ? "flat" : "3d";
+      applyMode();
+    });
+
+    // ---------- color binding ----------
+    function getUIRGB() {
+      return { r: clamp255(rEl.value), g: clamp255(gEl.value), b: clamp255(bEl.value) };
+    }
+
+    function setUIRGB(r, g, b) {
+      rEl.value = clamp255(r);
+      gEl.value = clamp255(g);
+      bEl.value = clamp255(b);
+      applyColorFromUI();
+    }
+
+    function updateSliderTracks(r, g, b) {
+      rEl.style.setProperty("--track", `linear-gradient(to right, rgb(0, ${g}, ${b}), rgb(255, ${g}, ${b}))`);
+      gEl.style.setProperty("--track", `linear-gradient(to right, rgb(${r}, 0, ${b}), rgb(${r}, 255, ${b}))`);
+      bEl.style.setProperty("--track", `linear-gradient(to right, rgb(${r}, ${g}, 0), rgb(${r}, ${g}, 255))`);
+    }
+
+    function applyColorToMaterials(r, g, b) {
+      const rr = r / 255, gg = g / 255, bb = b / 255;
+      const c = new THREE.Color().setRGB(rr, gg, bb, THREE.SRGBColorSpace);
+      standardMat.color.setRGB(rr, gg, bb);
+      basicMat.color.setRGB(rr, gg, bb);
+    }
+
+    function applyColorFromUI() {
+      const { r, g, b } = getUIRGB();
+
+      updateSliderTracks(r, g, b);
+      applyColorToMaterials(r, g, b);
+
+      rValEl.textContent = r;
+      gValEl.textContent = g;
+      bValEl.textContent = b;
+
+      previewEl.style.background = `rgb(${r}, ${g}, ${b})`;
+      rgbTextEl.textContent = `RGB(${r}, ${g}, ${b})`;
+      hexTextEl.textContent = rgbToHex(r, g, b);
+    }
+
+    for (const evt of ["input", "change"]) {
+      rEl.addEventListener(evt, applyColorFromUI);
+      gEl.addEventListener(evt, applyColorFromUI);
+      bEl.addEventListener(evt, applyColorFromUI);
+    }
+
+    for (const evt of ["input", "change"]) {
+      glossEl.addEventListener(evt, () => {
+        if (mode === "3d") {
+          applyGlossFromUI();
+        } else {
+          glossValueEl.textContent = `Gloss ${glossEl.value}%`;
+        }
+      });
+      applyGlossFromUI();
+    }
+
+
+    // ---------- palette (10 slots) ----------
+    function createSwatch() {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "swatch";
+      btn.title = "빈 칸 클릭: 현재 색 저장 / 저장된 칸 클릭: 불러오기";
+      btn.dataset.hex = "";
+      return btn;
+    }
+
+    function setSwatch(btn, hex) {
+      btn.dataset.hex = hex;
+      btn.style.background = hex ? hex : "rgba(255,255,255,0.06)";
+    }
+
+    const PALETTE_SIZE = 10;
+    for (let i = 0; i < PALETTE_SIZE; i++) {
+      const sw = createSwatch();
+
+      sw.addEventListener("click", () => {
+        const { r, g, b } = getUIRGB();
+        const currentHex = rgbToHex(r, g, b);
+
+        if (!sw.dataset.hex) {
+          setSwatch(sw, currentHex); // 저장
+          sw.addEventListener("contextmenu", (e) => {
+          e.preventDefault();      // 브라우저 우클릭 메뉴 막기
+          setSwatch(sw, "");       // 공란으로 초기화(삭제)
+        });
+        return;
+        }
+
+        const rgb = parseHexToRGB(sw.dataset.hex);
+        if (rgb) setUIRGB(rgb.r, rgb.g, rgb.b); // 불러오기
+      });
+
+      setSwatch(sw, "");
+      paletteEl.appendChild(sw);
+    }
+
+    // ---------- init ----------
+    applyColorFromUI();
+    applyMode();
+
+    // ---------- render loop ----------
+    function animate() {
+      requestAnimationFrame(animate);
+      cube.rotation.x += 0.01;
+      cube.rotation.y += 0.013;
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // ---------- resize ----------
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
